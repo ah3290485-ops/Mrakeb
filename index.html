@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مشاركة الشاشة المباشرة</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    body {
+      font-family: Tahoma, Arial, sans-serif;
+      background: #111827;
+      color: #f9fafb;
+      margin: 0;
+      padding: 24px;
+      text-align: center;
+    }
+    .card {
+      max-width: 760px;
+      margin: 0 auto;
+      background: #1f2937;
+      padding: 20px;
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+    }
+    button, input {
+      padding: 10px 14px;
+      font-size: 15px;
+      border-radius: 8px;
+      border: none;
+      margin: 6px;
+    }
+    button {
+      background: #2563eb;
+      color: #fff;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    button.stop {
+      background: #dc2626;
+    }
+    button.stop:hover {
+      background: #b91c1c;
+    }
+    input {
+      background: #374151;
+      color: #fff;
+      width: 240px;
+      direction: ltr;
+      text-align: center;
+    }
+    video {
+      width: 100%;
+      max-height: 450px;
+      background: #000;
+      border-radius: 10px;
+      margin-top: 16px;
+    }
+    .status {
+      margin-top: 10px;
+      color: #93c5fd;
+      font-size: 14px;
+    }
+    .box {
+      background: #111827;
+      padding: 12px;
+      border-radius: 8px;
+      margin-top: 12px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>مشاركة الشاشة بين جهازين (WebRTC)</h2>
+
+    <!-- وضع المستقبل (أنت) -->
+    <div>
+      <h3>1. وضع المشاهد (المستقبل)</h3>
+      <button id="createHostBtn">إنشاء رابط مشاهدة</button>
+      <div id="shareLinkBox" class="box" style="display:none;">
+        <div>انسخ هذا الرابط وأرسله للمرسل:</div>
+        <input id="inviteLinkInput" type="text" readonly style="width: 90%; margin-top: 8px;" />
+      </div>
+    </div>
+
+    <hr style="border-color: #374151; margin: 20px 0;" />
+
+    <!-- وضع المرسل (الذي يشارك الشاشة) -->
+    <div>
+      <h3>2. وضع مشاركة الشاشة (المرسل)</h3>
+      <input id="targetIdInput" type="text" placeholder="أدخل رمز المشاهد هنا" />
+      <button id="startShareBtn">السماح ومشاركة الشاشة</button>
+      <button id="stopShareBtn" class="stop" style="display:none;">إيقاف المشاركة</button>
+    </div>
+
+    <div id="status" class="status">الحالة: جاهز</div>
+
+    <video id="remoteVideo" autoplay playsinline controls></video>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const createHostBtn = document.getElementById('createHostBtn');
+    const shareLinkBox = document.getElementById('shareLinkBox');
+    const inviteLinkInput = document.getElementById('inviteLinkInput');
+    const targetIdInput = document.getElementById('targetIdInput');
+    const startShareBtn = document.getElementById('startShareBtn');
+    const stopShareBtn = document.getElementById('stopShareBtn');
+    const remoteVideo = document.getElementById('remoteVideo');
+
+    let peer = null;
+    let localStream = null;
+    let activeCall = null;
+
+    function setStatus(msg) {
+      statusEl.textContent = 'الحالة: ' + msg;
+    }
+
+    // قراءة معرف المشاهد إذا كان موجوداً في الرابط (?host=ID)
+    const urlParams = new URLSearchParams(window.location.search);
+    const hostIdFromUrl = urlParams.get('host');
+    if (hostIdFromUrl) {
+      targetIdInput.value = hostIdFromUrl;
+    }
+
+    // إنشاء جلسة للمشاهد وتوليد رابط دعوة
+    createHostBtn.addEventListener('click', () => {
+      if (peer) peer.destroy();
+      peer = new Peer();
+
+      setStatus('جاري إنشاء رابط الجلسة...');
+
+      peer.on('open', (id) => {
+        const baseUrl = window.location.href.split('?')[0];
+        const inviteUrl = `${baseUrl}?host=${encodeURIComponent(id)}`;
+        inviteLinkInput.value = inviteUrl;
+        shareLinkBox.style.display = 'block';
+        setStatus('تم إنشاء الرابط. أرسله لبدء المشاركة.');
+      });
+
+      peer.on('call', (call) => {
+        setStatus('تم استلام اتصال البث، جاري عرض الشاشة...');
+        call.answer(); // استقبال البث دون إرسال كاميرا أو شاشة من المشاهد
+        call.on('stream', (remoteStream) => {
+          remoteVideo.srcObject = remoteStream;
+          setStatus('البث يعمل الآن.');
+        });
+        call.on('close', () => {
+          setStatus('تم إيقاف البث.');
+        });
+      });
+
+      peer.on('error', (err) => {
+        setStatus('خطأ في الاتصال: ' + err.type);
+      });
+    });
+
+    // بدء مشاركة الشاشة من جهاز المرسل بعد موافقة المستخدم
+    startShareBtn.addEventListener('click', async () => {
+      const targetId = targetIdInput.value.trim();
+      if (!targetId) {
+        alert('يرجى إدخال رمز المشاهد أو فتح الرابط الصحيح');
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        alert('هذا المتصفح لا يدعم مشاركة الشاشة (getDisplayMedia).');
+        return;
+      }
+
+      try {
+        setStatus('بانتظار موافقة المستخدم واختيار الشاشة...');
+        localStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: false
+        });
+
+        if (!peer) {
+          peer = new Peer();
+        }
+
+        const startCall = (peerId) => {
+          activeCall = peer.call(targetId, localStream);
+          startShareBtn.style.display = 'none';
+          stopShareBtn.style.display = 'inline-block';
+          setStatus('تم إرسال بث الشاشة بنجاح.');
+
+          // إيقاف البث تلقائياً إذا أوقف المستخدم المشاركة من شريط المتصفح
+          localStream.getVideoTracks()[0].addEventListener('ended', () => {
+            stopSharing();
+          });
+        };
+
+        if (peer.open) {
+          startCall(peer.id);
+        } else {
+          peer.on('open', (id) => startCall(id));
+        }
+
+        peer.on('error', (err) => {
+          setStatus('تعذر الاتصال بالمشاهد: ' + err.type);
+        });
+
+      } catch (err) {
+        setStatus('تم رفض الإذن أو إلغاء المشاركة.');
+      }
+    });
+
+    function stopSharing() {
+      if (activeCall) {
+        activeCall.close();
+        activeCall = null;
+      }
+      if (localStream) {
+        localStream.getTracks().forEach(track => track.stop());
+        localStream = null;
+      }
+      startShareBtn.style.display = 'inline-block';
+      stopShareBtn.style.display = 'none';
+      setStatus('تم إيقاف مشاركة الشاشة.');
+    }
+
+    stopShareBtn.addEventListener('click', stopSharing);
+  </script>
+</body>
+</html>
